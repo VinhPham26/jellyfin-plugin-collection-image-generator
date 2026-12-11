@@ -8,6 +8,14 @@
     "category": "Metadata",
     "versions": [
       {
+        "version": "0.0.0.34",
+        "changelog": "https://github.com/VinhPham26/jellyfin-plugin-collection-image-generator/releases/tag/0.0.0.34",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/VinhPham26/jellyfin-plugin-collection-image-generator/releases/download/0.0.0.34/collection-image-generator-0.0.0.34.zip",
+        "checksum": "e69cd65a01a0021ca807f2ef6d66f78a",
+        "timestamp": "2026-12-11T02:46:05Z"
+      },
+      {
         "version": "0.0.0.33",
         "changelog": "https://github.com/johnpc/jellyfin-plugin-collection-image-generator/releases/tag/0.0.0.33",
         "targetAbi": "12.0.0.0",
