@@ -48,7 +48,7 @@
         
         <script>
             var CollectionImageGeneratorConfig = {
-                pluginId: 'CollectionImageGenerator',
+                pluginId: 'e29b0e3d-f15e-47b9-9b3d-ed3df892e33d',
                 
                 loadConfiguration: function() {
                     Dashboard.showLoadingMsg();
@@ -78,22 +78,18 @@
                 
                 runNow: function() {
                     Dashboard.showLoadingMsg();
-                    
-                    var url = ApiClient.getUrl('CollectionImageGenerator/Run');
-                    fetch(url, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-Emby-Token': ApiClient.accessToken()
-                        }
+
+                    ApiClient.ajax({
+                        type: 'POST',
+                        url: ApiClient.getUrl('CollectionImageGenerator/Run')
                     })
                     .then(function() {
                         Dashboard.hideLoadingMsg();
                         Dashboard.alert('Collection image generation started');
                     })
-                    .catch(function() {
+                    .catch(function(err) {
                         Dashboard.hideLoadingMsg();
-                        Dashboard.alert('Error starting collection image generation');
+                        Dashboard.alert('Error starting collection image generation: ' + (err && err.status ? 'HTTP ' + err.status : 'request failed'));
                     });
                 }
             };
