@@ -29,6 +29,13 @@
                                 <span>Enable Scheduled Task</span>
                             </label>
                         </div>
+
+                        <div class="checkboxContainer">
+                            <label class="emby-checkbox-label">
+                                <input id="overwriteExistingImages" name="OverwriteExistingImages" type="checkbox" is="emby-checkbox" />
+                                <span>Overwrite Existing Collection Images (Scheduled Task)</span>
+                            </label>
+                        </div>
                         
                         <div>
                             <button is="emby-button" type="button" class="raised button-submit block" id="runNowButton">
@@ -57,6 +64,7 @@
                         document.querySelector('#maxImagesInCollage').value = config.MaxImagesInCollage;
                         document.querySelector('#scheduledTaskTimeOfDay').value = config.ScheduledTaskTimeOfDay;
                         document.querySelector('#enableScheduledTask').checked = config.EnableScheduledTask;
+                        document.querySelector('#overwriteExistingImages').checked = !!config.OverwriteExistingImages;
                         
                         Dashboard.hideLoadingMsg();
                     });
@@ -69,6 +77,7 @@
                         config.MaxImagesInCollage = parseInt(document.querySelector('#maxImagesInCollage').value);
                         config.ScheduledTaskTimeOfDay = document.querySelector('#scheduledTaskTimeOfDay').value;
                         config.EnableScheduledTask = document.querySelector('#enableScheduledTask').checked;
+                        config.OverwriteExistingImages = document.querySelector('#overwriteExistingImages').checked;
                         
                         ApiClient.updatePluginConfiguration(CollectionImageGeneratorConfig.pluginId, config).then(function (result) {
                             Dashboard.processPluginConfigurationUpdateResult(result);

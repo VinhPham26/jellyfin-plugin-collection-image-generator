@@ -230,6 +230,22 @@ public class CollectionImageGeneratorTaskTests : IDisposable
         _task.Category.Should().Be("Library");
     }
 
+    /// <summary>
+    /// Tests that SelectSampleItems pads 2 items in Plex checkerboard order [A, B, B, A].
+    /// </summary>
+    [Fact]
+    public void SelectSampleItems_TwoItems_PadsInCheckerboardOrder()
+    {
+        var items = CreateItemList(2);
+
+        var result = CollectionImageGeneratorTask.SelectSampleItems(items, 4);
+
+        result.Should().HaveCount(4);
+        result[0].Should().NotBeSameAs(result[1]);
+        result[2].Should().BeSameAs(result[1]);
+        result[3].Should().BeSameAs(result[0]);
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {

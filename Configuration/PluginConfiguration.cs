@@ -15,6 +15,7 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Configuration
             MaxImagesInCollage = 4;
             ScheduledTaskTimeOfDay = "03:00";
             EnableScheduledTask = true;
+            OverwriteExistingImages = false;
         }
 
         /// <summary>
@@ -31,5 +32,10 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Configuration
         /// Gets or sets a value indicating whether the scheduled task is enabled.
         /// </summary>
         public bool EnableScheduledTask { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether existing collection images should be overwritten.
+        /// </summary>
+        public bool OverwriteExistingImages { get; set; }
     }
 }

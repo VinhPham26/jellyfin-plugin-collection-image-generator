@@ -37,6 +37,7 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Api
         [ProducesResponseType(StatusCodes.Status204NoContent)]
         public ActionResult RunTask()
         {
+            Tasks.CollectionImageGeneratorTask.RequestForceOverwrite();
             _taskManager.Execute<Tasks.CollectionImageGeneratorTask>();
             return NoContent();
         }

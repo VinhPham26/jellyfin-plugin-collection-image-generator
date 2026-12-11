@@ -19,6 +19,8 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
     /// </summary>
     public class CollectionImageGeneratorTask : IScheduledTask
     {
+        private static readonly object SyncRoot = new object();
+
         private readonly ILogger<CollectionImageGeneratorTask> _logger;
         private readonly ILibraryManager _libraryManager;
         private readonly ICollageGeneratorService _collageGeneratorService;
@@ -55,12 +57,22 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
         /// <inheritdoc />
         public string Category => "Library";
 
+        private static bool ForceOverwriteNextRun { get; set; }
+
         /// <inheritdoc />
         public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
         {
             _logger.LogInformation("Starting collection image generation task");
 
             var config = Plugin.Instance!.Configuration;
+            bool forceOverwrite;
+            lock (SyncRoot)
+            {
+                forceOverwrite = ForceOverwriteNextRun;
+                ForceOverwriteNextRun = false;
+            }
+
+            var overwriteExisting = forceOverwrite || config.OverwriteExistingImages;
             var collections = _libraryManager.GetItemList(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.BoxSet },
@@ -84,7 +96,7 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
                 {
                     var boxSet = (BoxSet)collection;
 
-                    if (!string.IsNullOrEmpty(boxSet.PrimaryImagePath))
+                    if (!overwriteExisting && !string.IsNullOrEmpty(boxSet.PrimaryImagePath))
                     {
                         skippedCount++;
                     }
@@ -139,6 +151,17 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
         }
 
         /// <summary>
+        /// Requests that the next task execution overwrite existing collection images.
+        /// </summary>
+        internal static void RequestForceOverwrite()
+        {
+            lock (SyncRoot)
+            {
+                ForceOverwriteNextRun = true;
+            }
+        }
+
+        /// <summary>
         /// Selects sample items from a collection for collage generation.
         /// </summary>
         /// <param name="itemsWithImages">Items that have valid primary images.</param>
@@ -152,9 +175,17 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
                 .Take(sampleSize)
                 .ToList();
 
-            while (sampleItems.Count > 1 && sampleItems.Count < 4)
+            if (sampleItems.Count == 2 && maxImages >= 4)
             {
-                sampleItems.Add(sampleItems[sampleItems.Count % itemsWithImages.Count]);
+                sampleItems.Add(sampleItems[1]);
+                sampleItems.Add(sampleItems[0]);
+            }
+            else
+            {
+                while (sampleItems.Count > 1 && sampleItems.Count < 4)
+                {
+                    sampleItems.Add(sampleItems[sampleItems.Count % itemsWithImages.Count]);
+                }
             }
 
             return sampleItems;
