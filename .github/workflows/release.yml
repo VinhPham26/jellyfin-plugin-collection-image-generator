@@ -7,6 +7,7 @@ on:
     paths-ignore:
       - "manifest.json"
       - "**.md"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -118,7 +119,7 @@ jobs:
         version = os.environ["VERSION"]
         checksum = os.environ["CHECKSUM"]
         target_abi = os.environ["TARGET_ABI"]
-        repo = "johnpc/jellyfin-plugin-collection-image-generator"
+        repo = os.environ["GITHUB_REPOSITORY"]
 
         # Git checkout is the source of truth for the existing manifest.
         # NEVER fetch the previous manifest over the network.
