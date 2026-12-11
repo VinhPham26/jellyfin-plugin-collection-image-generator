@@ -197,4 +197,19 @@ public class LayoutHelperTests
         positions[0].Width.Should().Be(CanvasWidth - (Padding * 2));
         positions[0].Height.Should().Be(CanvasHeight - (Padding * 2));
     }
+
+    /// <summary>
+    /// Tests that 4-image layout with zero padding produces edge-to-edge 2x2 quadrants.
+    /// </summary>
+    [Fact]
+    public void GetCustomPositions_FourImagesZeroPadding_ProducesEdgeToEdgeQuad()
+    {
+        var positions = CollageGenerator.GetCustomPositions(4, CanvasWidth, CanvasHeight, 0);
+
+        positions.Should().HaveCount(4);
+        positions[0].Should().Be((0, 0, 500, 750));
+        positions[1].Should().Be((500, 0, 500, 750));
+        positions[2].Should().Be((0, 750, 500, 750));
+        positions[3].Should().Be((500, 750, 500, 750));
+    }
 }

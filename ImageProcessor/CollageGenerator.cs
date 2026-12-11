@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 
@@ -45,11 +44,11 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.ImageProcessor
 
                 const int targetWidth = 1000;
                 const int targetHeight = 1500;
-                const int padding = 20;
+                const int padding = 0;
 
                 using var outputImage = new Image<Rgba32>(targetWidth, targetHeight);
 
-                var backgroundColor = await GetDynamicBackgroundColorAsync(imagePaths, cancellationToken).ConfigureAwait(false);
+                var backgroundColor = Color.FromRgb(20, 20, 20);
 
                 outputImage.Mutate(x => x.BackgroundColor(backgroundColor));
 
@@ -69,31 +68,20 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.ImageProcessor
                     {
                         using var posterImage = await Image.LoadAsync<Rgba32>(imagePath, cancellationToken).ConfigureAwait(false);
 
-                        var gridWidth = position.Width - (padding * 2);
-                        var gridHeight = position.Height - (padding * 2);
+                        var gridWidth = position.Width;
+                        var gridHeight = position.Height;
 
                         posterImage.Mutate(x => x.Resize(new ResizeOptions
                         {
                             Size = new Size(gridWidth, gridHeight),
-                            Mode = ResizeMode.Max,
+                            Mode = ResizeMode.Crop,
                             Position = AnchorPositionMode.Center,
                         }));
 
-                        var centeredX = position.X + padding + ((gridWidth - posterImage.Width) / 2);
-                        var centeredY = position.Y + padding + ((gridHeight - posterImage.Height) / 2);
-                        var posX = centeredX;
-                        var posY = centeredY;
+                        var posX = position.X + ((gridWidth - posterImage.Width) / 2);
+                        var posY = position.Y + ((gridHeight - posterImage.Height) / 2);
 
                         outputImage.Mutate(ctx => ctx.DrawImage(posterImage, new Point(posX, posY), 1f));
-
-                        var borderColor = GetBorderColor(backgroundColor);
-                        var borderThickness = 6f;
-                        var borderRect = new RectangleF(
-                            posX - (borderThickness / 2),
-                            posY - (borderThickness / 2),
-                            posterImage.Width + borderThickness,
-                            posterImage.Height + borderThickness);
-                        outputImage.Mutate(ctx => ctx.Draw(borderColor, borderThickness, borderRect));
                     }
                     catch (Exception ex)
                     {
@@ -495,48 +483,6 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.ImageProcessor
             }
 
             return positions;
-        }
-
-        [ExcludeFromCodeCoverage]
-        private async Task<Color> GetDynamicBackgroundColorAsync(List<string> imagePaths, CancellationToken cancellationToken)
-        {
-            try
-            {
-                var allColors = new List<Rgba32>();
-                var pixelSampleRate = imagePaths.Count > 6 ? 6 : 3;
-
-                foreach (var imagePath in imagePaths)
-                {
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        break;
-                    }
-
-                    try
-                    {
-                        using var image = await Image.LoadAsync<Rgba32>(imagePath, cancellationToken).ConfigureAwait(false);
-                        var sampledColors = SampleImageColors(image, pixelSampleRate);
-                        allColors.AddRange(sampledColors);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Error sampling colors from image {Path}", imagePath);
-                    }
-                }
-
-                if (allColors.Count == 0)
-                {
-                    return Color.FromRgb(45, 45, 45);
-                }
-
-                var clusters = PerformKMeansClustering(allColors, k: 4);
-                return SelectBackgroundColor(clusters);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error extracting dynamic background color");
-                return Color.FromRgb(45, 45, 45);
-            }
         }
 
         /// <summary>
