@@ -6,11 +6,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.CollectionImageGenerator.Services;
+using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Drawing;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
+using SixLabors.ImageSharp;
 
 namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
 {
@@ -25,6 +29,7 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
         private readonly ILibraryManager _libraryManager;
         private readonly ICollageGeneratorService _collageGeneratorService;
         private readonly IImagePersistenceService _imagePersistenceService;
+        private readonly IImageProcessor? _imageProcessor;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="CollectionImageGeneratorTask"/> class.
@@ -33,16 +38,19 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
         /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
         /// <param name="collageGeneratorService">Instance of the <see cref="ICollageGeneratorService"/> interface.</param>
         /// <param name="imagePersistenceService">Instance of the <see cref="IImagePersistenceService"/> interface.</param>
+        /// <param name="imageProcessor">Optional instance of the <see cref="IImageProcessor"/> interface.</param>
         public CollectionImageGeneratorTask(
             ILogger<CollectionImageGeneratorTask> logger,
             ILibraryManager libraryManager,
             ICollageGeneratorService collageGeneratorService,
-            IImagePersistenceService imagePersistenceService)
+            IImagePersistenceService imagePersistenceService,
+            IImageProcessor? imageProcessor = null)
         {
             _logger = logger;
             _libraryManager = libraryManager;
             _collageGeneratorService = collageGeneratorService;
             _imagePersistenceService = imagePersistenceService;
+            _imageProcessor = imageProcessor;
         }
 
         /// <inheritdoc />
@@ -209,7 +217,11 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
             }
 
             var sampleItems = SelectSampleItems(itemsWithImages, maxImages);
-            var imagePaths = sampleItems.Select(i => i.PrimaryImagePath!).ToList();
+            var imagePaths = new List<string>(sampleItems.Count);
+            foreach (var item in sampleItems)
+            {
+                imagePaths.Add(await ResolveReadableImagePathAsync(item, cancellationToken).ConfigureAwait(false));
+            }
 
             _logger.LogDebug("Selected {Count} items for collage in collection {Name}", sampleItems.Count, boxSet.Name);
 
@@ -217,6 +229,47 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
             await _imagePersistenceService.SaveCollectionImageAsync(boxSet, collageStream, cancellationToken).ConfigureAwait(false);
 
             _logger.LogInformation("Successfully generated collage for collection: {Name}", boxSet.Name);
+        }
+
+        private async Task<string> ResolveReadableImagePathAsync(BaseItem item, CancellationToken cancellationToken)
+        {
+            var originalPath = item.PrimaryImagePath!;
+            try
+            {
+                _ = await Image.IdentifyAsync(originalPath, cancellationToken).ConfigureAwait(false);
+                return originalPath;
+            }
+            catch (UnknownImageFormatException) when (_imageProcessor != null)
+            {
+                try
+                {
+                    var imageInfo = item.GetImageInfo(ImageType.Primary, 0);
+                    if (imageInfo != null)
+                    {
+                        var (processedPath, _, _) = await _imageProcessor.ProcessImage(new ImageProcessingOptions
+                        {
+                            ItemId = item.Id,
+                            Item = item,
+                            Image = imageInfo,
+                            ImageIndex = 0,
+                            Quality = 95,
+                            SupportedOutputFormats = new[] { ImageFormat.Png, ImageFormat.Jpg },
+                        }).ConfigureAwait(false);
+
+                        if (!string.IsNullOrEmpty(processedPath) && File.Exists(processedPath))
+                        {
+                            _logger.LogDebug("Converted unsupported image format at {OriginalPath} via Jellyfin IImageProcessor", originalPath);
+                            return processedPath;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Fallback image conversion failed for {Path}", originalPath);
+                }
+
+                return originalPath;
+            }
         }
     }
 }
