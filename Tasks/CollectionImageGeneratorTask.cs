@@ -80,7 +80,7 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
                 ForceOverwriteNextRun = false;
             }
 
-            var overwriteExisting = forceOverwrite || config.OverwriteExistingImages;
+            var overwriteExisting = forceOverwrite;
             var collections = _libraryManager.GetItemList(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.BoxSet },
