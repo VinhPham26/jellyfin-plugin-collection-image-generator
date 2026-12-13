@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -10,6 +11,7 @@ using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Drawing;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Tasks;
@@ -30,6 +32,7 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
         private readonly ICollageGeneratorService _collageGeneratorService;
         private readonly IImagePersistenceService _imagePersistenceService;
         private readonly IImageProcessor? _imageProcessor;
+        private readonly IMediaEncoder? _mediaEncoder;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="CollectionImageGeneratorTask"/> class.
@@ -39,18 +42,21 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
         /// <param name="collageGeneratorService">Instance of the <see cref="ICollageGeneratorService"/> interface.</param>
         /// <param name="imagePersistenceService">Instance of the <see cref="IImagePersistenceService"/> interface.</param>
         /// <param name="imageProcessor">Optional instance of the <see cref="IImageProcessor"/> interface.</param>
+        /// <param name="mediaEncoder">Optional instance of the <see cref="IMediaEncoder"/> interface.</param>
         public CollectionImageGeneratorTask(
             ILogger<CollectionImageGeneratorTask> logger,
             ILibraryManager libraryManager,
             ICollageGeneratorService collageGeneratorService,
             IImagePersistenceService imagePersistenceService,
-            IImageProcessor? imageProcessor = null)
+            IImageProcessor? imageProcessor = null,
+            IMediaEncoder? mediaEncoder = null)
         {
             _logger = logger;
             _libraryManager = libraryManager;
             _collageGeneratorService = collageGeneratorService;
             _imagePersistenceService = imagePersistenceService;
             _imageProcessor = imageProcessor;
+            _mediaEncoder = mediaEncoder;
         }
 
         /// <inheritdoc />
@@ -73,14 +79,7 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
             _logger.LogInformation("Starting collection image generation task");
 
             var config = Plugin.Instance!.Configuration;
-            bool forceOverwrite;
-            lock (SyncRoot)
-            {
-                forceOverwrite = ForceOverwriteNextRun;
-                ForceOverwriteNextRun = false;
-            }
-
-            var overwriteExisting = forceOverwrite;
+            var overwriteExisting = ConsumeForceOverwrite();
             var collections = _libraryManager.GetItemList(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.BoxSet },
@@ -170,6 +169,20 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
         }
 
         /// <summary>
+        /// Consumes and resets the force-overwrite flag.
+        /// </summary>
+        /// <returns><c>true</c> if overwrite was requested; otherwise, <c>false</c>.</returns>
+        internal static bool ConsumeForceOverwrite()
+        {
+            lock (SyncRoot)
+            {
+                var value = ForceOverwriteNextRun;
+                ForceOverwriteNextRun = false;
+                return value;
+            }
+        }
+
+        /// <summary>
         /// Selects sample items from a collection for collage generation.
         /// </summary>
         /// <param name="itemsWithImages">Items that have valid primary images.</param>
@@ -199,6 +212,95 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
             return sampleItems;
         }
 
+        /// <summary>
+        /// Resolves a readable image path for an item, converting unsupported formats when needed.
+        /// </summary>
+        /// <param name="item">The item whose primary image is being resolved.</param>
+        /// <param name="tempFiles">List collecting temporary files to clean up after collage generation.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>A readable image path.</returns>
+        internal async Task<string> ResolveReadableImagePathAsync(BaseItem item, List<string> tempFiles, CancellationToken cancellationToken)
+        {
+            var originalPath = item.PrimaryImagePath!;
+            try
+            {
+                _ = await Image.IdentifyAsync(originalPath, cancellationToken).ConfigureAwait(false);
+                return originalPath;
+            }
+            catch (UnknownImageFormatException)
+            {
+                if (_imageProcessor != null)
+                {
+                    try
+                    {
+                        var imageInfo = item.GetImageInfo(ImageType.Primary, 0);
+                        if (imageInfo != null)
+                        {
+                            var (processedPath, _, _) = await _imageProcessor.ProcessImage(new ImageProcessingOptions
+                            {
+                                ItemId = item.Id,
+                                Item = item,
+                                Image = imageInfo,
+                                ImageIndex = 0,
+                                MaxWidth = 1000,
+                                Quality = 95,
+                                SupportedOutputFormats = new[] { ImageFormat.Jpg },
+                            }).ConfigureAwait(false);
+
+                            if (!string.IsNullOrEmpty(processedPath) && File.Exists(processedPath))
+                            {
+                                _ = await Image.IdentifyAsync(processedPath, cancellationToken).ConfigureAwait(false);
+                                _logger.LogDebug("Converted unsupported image format at {OriginalPath} via Jellyfin IImageProcessor", originalPath);
+                                return processedPath;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "IImageProcessor fallback conversion failed for {Path}", originalPath);
+                    }
+                }
+
+                var ffmpegPath = !string.IsNullOrEmpty(_mediaEncoder?.EncoderPath) ? _mediaEncoder.EncoderPath : "ffmpeg";
+                var tempPng = Path.Combine(Path.GetTempPath(), $"collage_src_{Path.GetRandomFileName()}.png");
+                try
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = ffmpegPath,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    };
+                    psi.ArgumentList.Add("-y");
+                    psi.ArgumentList.Add("-i");
+                    psi.ArgumentList.Add(originalPath);
+                    psi.ArgumentList.Add("-frames:v");
+                    psi.ArgumentList.Add("1");
+                    psi.ArgumentList.Add(tempPng);
+
+                    using var process = Process.Start(psi);
+                    if (process != null)
+                    {
+                        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                        if (process.ExitCode == 0 && File.Exists(tempPng))
+                        {
+                            tempFiles.Add(tempPng);
+                            _logger.LogDebug("Converted unsupported image format at {OriginalPath} via ffmpeg", originalPath);
+                            return tempPng;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "ffmpeg fallback conversion failed for {Path}", originalPath);
+                }
+
+                return originalPath;
+            }
+        }
+
         private async Task GenerateImageForCollectionAsync(BoxSet boxSet, int maxImages, CancellationToken cancellationToken)
         {
             _logger.LogInformation("Generating image for collection: {Name}", boxSet.Name);
@@ -217,58 +319,31 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Tasks
             }
 
             var sampleItems = SelectSampleItems(itemsWithImages, maxImages);
-            var imagePaths = new List<string>(sampleItems.Count);
-            foreach (var item in sampleItems)
-            {
-                imagePaths.Add(await ResolveReadableImagePathAsync(item, cancellationToken).ConfigureAwait(false));
-            }
-
-            _logger.LogDebug("Selected {Count} items for collage in collection {Name}", sampleItems.Count, boxSet.Name);
-
-            using var collageStream = await _collageGeneratorService.GenerateCollageAsync(imagePaths, cancellationToken).ConfigureAwait(false);
-            await _imagePersistenceService.SaveCollectionImageAsync(boxSet, collageStream, cancellationToken).ConfigureAwait(false);
-
-            _logger.LogInformation("Successfully generated collage for collection: {Name}", boxSet.Name);
-        }
-
-        private async Task<string> ResolveReadableImagePathAsync(BaseItem item, CancellationToken cancellationToken)
-        {
-            var originalPath = item.PrimaryImagePath!;
+            var tempFiles = new List<string>();
             try
             {
-                _ = await Image.IdentifyAsync(originalPath, cancellationToken).ConfigureAwait(false);
-                return originalPath;
-            }
-            catch (UnknownImageFormatException) when (_imageProcessor != null)
-            {
-                try
+                var imagePaths = new List<string>(sampleItems.Count);
+                foreach (var item in sampleItems)
                 {
-                    var imageInfo = item.GetImageInfo(ImageType.Primary, 0);
-                    if (imageInfo != null)
-                    {
-                        var (processedPath, _, _) = await _imageProcessor.ProcessImage(new ImageProcessingOptions
-                        {
-                            ItemId = item.Id,
-                            Item = item,
-                            Image = imageInfo,
-                            ImageIndex = 0,
-                            Quality = 95,
-                            SupportedOutputFormats = new[] { ImageFormat.Png, ImageFormat.Jpg },
-                        }).ConfigureAwait(false);
+                    imagePaths.Add(await ResolveReadableImagePathAsync(item, tempFiles, cancellationToken).ConfigureAwait(false));
+                }
 
-                        if (!string.IsNullOrEmpty(processedPath) && File.Exists(processedPath))
-                        {
-                            _logger.LogDebug("Converted unsupported image format at {OriginalPath} via Jellyfin IImageProcessor", originalPath);
-                            return processedPath;
-                        }
+                _logger.LogDebug("Selected {Count} items for collage in collection {Name}", sampleItems.Count, boxSet.Name);
+
+                using var collageStream = await _collageGeneratorService.GenerateCollageAsync(imagePaths, cancellationToken).ConfigureAwait(false);
+                await _imagePersistenceService.SaveCollectionImageAsync(boxSet, collageStream, cancellationToken).ConfigureAwait(false);
+
+                _logger.LogInformation("Successfully generated collage for collection: {Name}", boxSet.Name);
+            }
+            finally
+            {
+                foreach (var tempFile in tempFiles)
+                {
+                    if (File.Exists(tempFile))
+                    {
+                        File.Delete(tempFile);
                     }
                 }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Fallback image conversion failed for {Path}", originalPath);
-                }
-
-                return originalPath;
             }
         }
     }

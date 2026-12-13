@@ -31,13 +31,18 @@ namespace Jellyfin.Plugin.CollectionImageGenerator.Api
         /// <summary>
         /// Run the collection image generator task.
         /// </summary>
+        /// <param name="overwrite">Whether to overwrite existing collection images for this run.</param>
         /// <response code="204">Task started successfully.</response>
         /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
         [HttpPost("Run")]
         [ProducesResponseType(StatusCodes.Status204NoContent)]
-        public ActionResult RunTask()
+        public ActionResult RunTask([FromQuery] bool overwrite = false)
         {
-            Tasks.CollectionImageGeneratorTask.RequestForceOverwrite();
+            if (overwrite)
+            {
+                Tasks.CollectionImageGeneratorTask.RequestForceOverwrite();
+            }
+
             _taskManager.Execute<Tasks.CollectionImageGeneratorTask>();
             return NoContent();
         }

@@ -30,6 +30,13 @@
                             </label>
                         </div>
                         
+                        <div class="checkboxContainer">
+                            <label class="emby-checkbox-label">
+                                <input id="overwriteOnRunNow" type="checkbox" is="emby-checkbox" />
+                                <span>Overwrite existing collection images when generating now</span>
+                            </label>
+                        </div>
+
                         <div>
                             <button is="emby-button" type="button" class="raised button-submit block" id="runNowButton">
                                 <span>Generate Collection Images Now</span>
@@ -79,9 +86,10 @@
                 runNow: function() {
                     Dashboard.showLoadingMsg();
 
+                    var overwrite = document.querySelector('#overwriteOnRunNow').checked;
                     ApiClient.ajax({
                         type: 'POST',
-                        url: ApiClient.getUrl('CollectionImageGenerator/Run')
+                        url: ApiClient.getUrl('CollectionImageGenerator/Run', { overwrite: overwrite })
                     })
                     .then(function() {
                         Dashboard.hideLoadingMsg();

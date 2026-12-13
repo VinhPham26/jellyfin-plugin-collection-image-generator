@@ -5,17 +5,22 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using Jellyfin.Plugin.CollectionImageGenerator.Api;
 using Jellyfin.Plugin.CollectionImageGenerator.Configuration;
 using Jellyfin.Plugin.CollectionImageGenerator.Services;
 using Jellyfin.Plugin.CollectionImageGenerator.Tasks;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
-using MediaBrowser.Common.Configuration;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Serialization;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
 
 namespace Jellyfin.Plugin.CollectionImageGenerator.Tests;
@@ -244,6 +249,119 @@ public class CollectionImageGeneratorTaskTests : IDisposable
         result[0].Should().NotBeSameAs(result[1]);
         result[2].Should().BeSameAs(result[1]);
         result[3].Should().BeSameAs(result[0]);
+    }
+
+    /// <summary>
+    /// Tests that RunTask with overwrite=true sets the force-overwrite flag and executes the task.
+    /// </summary>
+    [Fact]
+    public void RunTask_WithOverwriteTrue_SetsForceOverwriteAndExecutesTask()
+    {
+        CollectionImageGeneratorTask.ConsumeForceOverwrite();
+        var taskManager = Substitute.For<ITaskManager>();
+        var controller = new CollectionImageGeneratorController(taskManager);
+
+        controller.RunTask(overwrite: true);
+
+        taskManager.Received(1).Execute<CollectionImageGeneratorTask>();
+        CollectionImageGeneratorTask.ConsumeForceOverwrite().Should().BeTrue();
+        CollectionImageGeneratorTask.ConsumeForceOverwrite().Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Tests that RunTask with overwrite=false does not set the force-overwrite flag.
+    /// </summary>
+    [Fact]
+    public void RunTask_WithOverwriteFalse_DoesNotSetForceOverwrite()
+    {
+        CollectionImageGeneratorTask.ConsumeForceOverwrite();
+        var taskManager = Substitute.For<ITaskManager>();
+        var controller = new CollectionImageGeneratorController(taskManager);
+
+        controller.RunTask(overwrite: false);
+
+        taskManager.Received(1).Execute<CollectionImageGeneratorTask>();
+        CollectionImageGeneratorTask.ConsumeForceOverwrite().Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Tests that ResolveReadableImagePathAsync returns the original path for a valid PNG image.
+    /// </summary>
+    /// <returns>A <see cref="Task"/> representing the asynchronous unit test.</returns>
+    [Fact]
+    public async Task ResolveReadableImagePathAsync_ValidPng_ReturnsOriginalPath()
+    {
+        var tempPng = Path.Combine(Path.GetTempPath(), $"valid_{Guid.NewGuid():N}.png");
+        try
+        {
+            using (var image = new Image<Rgba32>(10, 15))
+            {
+                await image.SaveAsPngAsync(tempPng);
+            }
+
+            var movie = new Movie { Name = "Valid Movie" };
+            movie.SetImage(new ItemImageInfo { Path = tempPng, Type = ImageType.Primary }, 0);
+
+            var tempFiles = new List<string>();
+            var resolved = await _task.ResolveReadableImagePathAsync(movie, tempFiles, CancellationToken.None);
+
+            resolved.Should().Be(tempPng);
+            tempFiles.Should().BeEmpty();
+        }
+        finally
+        {
+            if (File.Exists(tempPng))
+            {
+                File.Delete(tempPng);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tests that ResolveReadableImagePathAsync falls back to IImageProcessor when the image format is unsupported.
+    /// </summary>
+    /// <returns>A <see cref="Task"/> representing the asynchronous unit test.</returns>
+    [Fact]
+    public async Task ResolveReadableImagePathAsync_UnsupportedFormat_FallsBackToImageProcessor()
+    {
+        var unsupportedPath = Path.Combine(Path.GetTempPath(), $"unsupported_{Guid.NewGuid():N}.png");
+        var convertedPath = Path.Combine(Path.GetTempPath(), $"converted_{Guid.NewGuid():N}.jpg");
+        try
+        {
+            await File.WriteAllBytesAsync(unsupportedPath, new byte[] { 0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70 });
+            using (var image = new Image<Rgba32>(10, 15))
+            {
+                await image.SaveAsJpegAsync(convertedPath);
+            }
+
+            var imageProcessor = Substitute.For<IImageProcessor>();
+            imageProcessor.ProcessImage(Arg.Any<ImageProcessingOptions>())
+                .Returns((convertedPath, "image/jpeg", DateTime.UtcNow));
+
+            var task = new CollectionImageGeneratorTask(_logger, _libraryManager, _collageService, _persistenceService, imageProcessor);
+            var movie = new Movie { Name = "AVIF Movie", Id = Guid.NewGuid() };
+            movie.SetImage(new ItemImageInfo { Path = unsupportedPath, Type = ImageType.Primary }, 0);
+
+            var tempFiles = new List<string>();
+            var resolved = await task.ResolveReadableImagePathAsync(movie, tempFiles, CancellationToken.None);
+
+            resolved.Should().Be(convertedPath);
+            await imageProcessor.Received(1).ProcessImage(Arg.Is<ImageProcessingOptions>(o =>
+                o.ItemId == movie.Id &&
+                o.MaxWidth == 1000));
+        }
+        finally
+        {
+            if (File.Exists(unsupportedPath))
+            {
+                File.Delete(unsupportedPath);
+            }
+
+            if (File.Exists(convertedPath))
+            {
+                File.Delete(convertedPath);
+            }
+        }
     }
 
     /// <inheritdoc />
